@@ -40,13 +40,13 @@ class TemporalRunService:
     async def get(self, run_id: str) -> RunSnapshot:
         from temporalio.service import RPCError
 
-        handle = self.client.get_workflow_handle(run_id)
+        handle = self.client.get_workflow_handle(run_id, result_type=RunSnapshot)
         try:
             desc = await handle.describe()
         except RPCError as e:
             raise RunNotFound(run_id) from e
         if desc.status and desc.status.name == "COMPLETED":
-            return await handle.result(result_type=RunSnapshot)
+            return await handle.result()
         snap = await handle.query("state", result_type=RunSnapshot)
         if snap is None:
             raise RunNotFound(run_id)

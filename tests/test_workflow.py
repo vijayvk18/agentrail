@@ -41,12 +41,13 @@ async def test_durable_run_waits_for_signal(env, deps):
     q = f"tq-{uuid.uuid4()}"
     async with build_worker(client, q, deps):
         inp = make_input(run_id=f"run_acme_{uuid.uuid4().hex[:8]}")
-        handle = await client.start_workflow("AgentRun", inp, id=inp.run_id, task_queue=q)
+        handle = await client.start_workflow("AgentRun", inp, id=inp.run_id, task_queue=q,
+                                            result_type=RunSnapshot)
         snap = await _wait_status(handle, "awaiting_approval", env)
         call = snap.pending_approval.tool_call
         await handle.signal("approve", ApprovalDecision(tool_call_id=call.id, approved=True,
                                                         reviewer="dba"))
-        result = await handle.result(result_type=RunSnapshot)
+        result = await handle.result()
     assert result.status == "completed"
     assert deps.database.created
 
@@ -58,7 +59,8 @@ async def test_approval_times_out_on_durable_timer(env, deps):
         # 1 day timeout; time-skipping makes it instant
         inp = make_input(run_id=f"run_acme_{uuid.uuid4().hex[:8]}",
                          approval_timeout_seconds=86_400)
-        handle = await client.start_workflow("AgentRun", inp, id=inp.run_id, task_queue=q)
-        result = await handle.result(result_type=RunSnapshot)
+        handle = await client.start_workflow("AgentRun", inp, id=inp.run_id, task_queue=q,
+                                            result_type=RunSnapshot)
+        result = await handle.result()
     assert result.status == "completed" and not deps.database.created
     assert any(e.detail.get("phase") == "timed_out" for e in result.trace)
