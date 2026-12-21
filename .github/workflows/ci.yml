@@ -1,0 +1,43 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      real_evals:
+        description: "Also run evals against Anthropic (needs ANTHROPIC_API_KEY secret)"
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - name: Unit, API and Temporal workflow tests
+        run: pytest -q -rs
+      - name: Eval suite (deterministic model)
+        run: python -m evals.runner --provider fake --min-pass 1.0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: eval-report-fake, path: evals/reports/ }
+
+  real-evals:
+    if: github.event_name == 'workflow_dispatch' && inputs.real_evals
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: python -m evals.runner --provider anthropic --min-pass 0.9
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: eval-report-anthropic, path: evals/reports/ }

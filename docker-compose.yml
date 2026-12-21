@@ -1,0 +1,66 @@
+# Full stack: API + Temporal worker + Temporal server/UI + Postgres (pgvector) + Redis.
+#   cp .env.example .env   # add ANTHROPIC_API_KEY or OPENAI_API_KEY (or keep the fake model)
+#   docker compose up --build
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agentrail
+    command: >
+      postgres -c shared_preload_libraries=pg_stat_statements
+               -c pg_stat_statements.track=all
+    ports: ["5432:5432"]
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/10_init.sql:ro
+      - ./demo/00_create_shop.sql:/docker-entrypoint-initdb.d/20_create_shop.sql:ro
+      - ./demo/seed_shop.sql:/docker-entrypoint-initdb.d/30_seed_shop.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  temporal:
+    image: temporalio/auto-setup:1.25
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PWD: postgres
+      POSTGRES_SEEDS: postgres
+    ports: ["7233:7233"]
+
+  temporal-ui:
+    image: temporalio/ui:2.31.2
+    depends_on: [temporal]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports: ["8080:8080"]
+
+  api:
+    build: .
+    env_file: .env
+    environment: &app_env
+      AGENTRAIL_RUNTIME: temporal
+      AGENTRAIL_TEMPORAL_ADDRESS: temporal:7233
+      AGENTRAIL_DATABASE_URL: postgresql://agentrail_app:agentrail_app@postgres:5432/agentrail
+      AGENTRAIL_TARGET_DATABASE_URL: postgresql://advisor:advisor@postgres:5432/shop
+      AGENTRAIL_REDIS_URL: redis://redis:6379/0
+    depends_on: [temporal, redis]
+    ports: ["8000:8000"]
+    restart: on-failure
+
+  worker:
+    build: .
+    env_file: .env
+    environment: *app_env
+    command: ["python", "-m", "agentrail.workflows.worker"]
+    depends_on: [temporal, redis]
+    restart: on-failure
